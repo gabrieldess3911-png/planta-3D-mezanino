@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Planta 3D Interativa - Mezanino Industrial</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; margin: 0; padding: 0; overflow: hidden; background-color: #0f172a; touch-action: none; }
+        #canvas-container { width: 100vw; height: 100vh; display: block; }
+        .glass-panel { background: rgba(15, 23, 42, 0.82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.12); }
+        .btn-active { background-color: #eab308 !important; color: #0f172a !important; font-weight: 600; box-shadow: 0 0 15px rgba(234, 179, 8, 0.4); }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="text-slate-100 select-none">
+
+    <div id="canvas-container"></div>
+
+    <div class="fixed top-4 left-4 right-4 z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pointer-events-none">
+        <div class="glass-panel rounded-2xl px-4 py-3 shadow-xl pointer-events-auto max-w-md">
+            <div class="flex items-center gap-2.5">
+                <span class="w-3 h-3 rounded-full bg-yellow-400 animate-pulse"></span>
+                <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">Planta 3D — Mezanino Industrial</h1>
+            </div>
+            <p class="text-xs text-slate-300 mt-1">Arraste para girar 360° • Pinça/Scroll para zoom • 2 dedos/Botão direito para mover</p>
+            <p id="anim-status" class="text-xs text-yellow-300 mt-1.5 font-medium">▶ Operação automática em andamento</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+            <button id="toggle-anim" onclick="toggleAnimation()" class="glass-panel hover:bg-slate-800/90 active:scale-95 transition-all rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-center gap-2 border border-slate-700 shadow-lg btn-active">
+                <span id="anim-label">⏸ Pausar animação</span>
+            </button>
+            <button id="toggle-roof" onclick="toggleRoof()" class="glass-panel hover:bg-slate-800/90 active:scale-95 transition-all rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-center gap-2 border border-slate-700 shadow-lg">
+                <span id="roof-label">Ocultar Teto/Paredes</span>
+            </button>
+            <button id="toggle-dims" onclick="toggleDimensions()" class="glass-panel hover:bg-slate-800/90 active:scale-95 transition-all rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-center gap-2 border border-slate-700 shadow-lg btn-active">
+                <span>Cotas (Medidas)</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="fixed bottom-4 left-4 right-4 z-10 flex flex-col items-center pointer-events-none">
+        <div class="glass-panel rounded-2xl p-2 shadow-2xl pointer-events-auto max-w-full overflow-x-auto no-scrollbar">
+            <div class="flex items-center gap-2 min-w-max">
+                <button onclick="setCameraView('overview', this)" class="cam-btn btn-active rounded-xl px-4 py-2.5 text-xs sm:text-sm font-medium transition-all hover:bg-slate-700/70">🏢 Visão Geral</button>
+                <button onclick="setCameraView('top', this)" class="cam-btn rounded-xl px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-200 transition-all hover:bg-slate-700/70">📐 Vista de Cima (Planta)</button>
+                <button onclick="setCameraView('under', this)" class="cam-btn rounded-xl px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-200 transition-all hover:bg-slate-700/70">📦 Embaixo do Mezanino</button>
+                <button onclick="setCameraView('upper', this)" class="cam-btn rounded-xl px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-200 transition-all hover:bg-slate-700/70">🪜 Nível Superior</button>
+                <button onclick="setCameraView('stairs', this)" class="cam-btn rounded-xl px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-200 transition-all hover:bg-slate-700/70">↗️ Escada e Lateral</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="info-badge" class="hidden md:block fixed bottom-20 left-4 z-10 glass-panel rounded-xl p-3 text-xs text-slate-300 pointer-events-none">
+        <div class="font-semibold text-white mb-1">Especificações do Projeto</div>
+        <div>• Vão Livre Frontal: <span class="text-yellow-400 font-medium">12,00 m</span></div>
+        <div>• Profundidade: <span class="text-yellow-400 font-medium">14,00 m</span></div>
+        <div>• Pé-direito Inferior: <span class="text-yellow-400 font-medium">3,00 m</span></div>
+        <div>• Pé-direito Superior: <span class="text-yellow-400 font-medium">3,20 m</span></div>
+    </div>
+
+    <script>
+        let scene, camera, renderer, controls;
+        let shellGroup, dimensionsGroup;
+        let roofHidden = false;
+        let dimsVisible = true;
+        let targetCamPos = null, targetLookAt = null, isTransitioning = false;
+
+        const WIDTH = 12.0, DEPTH = 14.0, MEZZ_H = 3.0, TOTAL_H = 6.4;
+        const M_FRONT = 3.2, M_BACK = -7.0;
+        const M_DEPTH = M_FRONT - M_BACK;
+
+        let animPaused = false;
+        let animClock = new THREE.Clock();
+        let animTime = 0;
+        let jackRef = null;
+
+        function createConcreteTexture() {
+            const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#6b7280'; ctx.fillRect(0, 0, 512, 512);
+            for (let i = 0; i < 18000; i++) {
+                const x = Math.random() * 512, y = Math.random() * 512;
+                const shade = 95 + Math.floor(Math.random() * 45);
+                ctx.fillStyle = `rgba(${shade}, ${shade + 2}, ${shade + 4}, 0.22)`;
+                ctx.fillRect(x, y, 2, 2);
+            }
+            ctx.strokeStyle = 'rgba(40, 45, 52, 0.35)'; ctx.lineWidth = 2; ctx.strokeRect(1, 1, 510, 510);
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(6, 7);
+            return tex;
+        }
+
+        function createBlockWallTexture() {
+            const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#e5e7eb'; ctx.fillRect(0, 0, 512, 512);
+            const rows = 16, cols = 8, rowH = 512 / rows, colW = 512 / cols;
+            ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2;
+            for (let r = 0; r < rows; r++) {
+                const y = r * rowH;
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(512, y); ctx.stroke();
+                const offset = (r % 2 === 0) ? 0 : colW / 2;
+                for (let c = 0; c <= cols; c++) {
+                    const x = (c * colW + offset) % 512;
+                    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + rowH); ctx.stroke();
+                }
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(6, 3);
+            return tex;
+        }
+
+        function createCorrugatedMetalTexture() {
+            const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            for (let x = 0; x < 256; x++) {
+                const wave = Math.sin((x / 256) * Math.PI * 16);
+                const val = Math.floor(155 + wave * 35);
+                ctx.fillStyle = `rgb(${val}, ${val + 4}, ${val + 10})`;
+                ctx.fillRect(x, 0, 1, 256);
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(14, 2);
+            return tex;
+        }
+
+        function createDiamondPlateTexture() {
+            const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 0, 128, 128);
+            ctx.fillStyle = '#334155';
+            for (let y = 8; y < 128; y += 16) {
+                for (let x = 8; x < 128; x += 16) {
+                    ctx.save(); ctx.translate(x, y);
+                    ctx.rotate(((x + y) % 32 === 0) ? Math.PI / 4 : -Math.PI / 4);
+                    ctx.fillRect(-4, -1.5, 8, 3); ctx.restore();
+                }
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(24, 20);
+            return tex;
+        }
+
+        function createTextLabel(text, bgColor = '#0f172a', textColor = '#facc15') {
+            const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = bgColor; ctx.beginPath(); ctx.roundRect(4, 4, 248, 56, 12); ctx.fill();
+            ctx.strokeStyle = textColor; ctx.lineWidth = 3; ctx.stroke();
+            ctx.fillStyle = textColor; ctx.font = 'bold 26px Inter, sans-serif';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, 128, 33);
+            const tex = new THREE.CanvasTexture(canvas);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+            sprite.scale.set(1.6, 0.4, 1);
+            return sprite;
+        }
+
+        function init() {
+            const container = document.getElementById('canvas-container');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0f172a);
+            scene.fog = new THREE.FogExp2(0x0f172a, 0.015);
+
+            camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 120);
+            camera.position.set(0, 2.3, 8.8);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.15;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.target.set(0, 2.2, -1.5);
+            controls.maxDistance = 32;
+            controls.minDistance = 1.2;
+            controls.maxPolarAngle = Math.PI * 0.92;
+            controls.addEventListener('start', () => { isTransitioning = false; });
+
+            setupLighting();
+            buildFloorAndMarkings();
+            buildWarehouseShell();
+            buildMezzanineStructure();
+            buildStaircase();
+            buildAnimatedFlow();
+            buildDimensions();
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function setupLighting() {
+            scene.add(new THREE.AmbientLight(0xffffff, 0.58));
+            scene.add(new THREE.HemisphereLight(0xf8fafc, 0x334155, 0.45));
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.65);
+            dirLight.position.set(6, 14, 8);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            dirLight.shadow.camera.near = 1;
+            dirLight.shadow.camera.far = 35;
+            const d = 12;
+            dirLight.shadow.camera.left = -d; dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d; dirLight.shadow.camera.bottom = -d;
+            dirLight.shadow.bias = -0.0005;
+            scene.add(dirLight);
+
+            const underPositions = [[-3.2, 2.75, 1.0], [0, 2.75, 1.0], [3.2, 2.75, 1.0], [-3.2, 2.75, -3.5], [0, 2.75, -3.5], [3.2, 2.75, -3.5]];
+            underPositions.forEach(pos => {
+                const pt = new THREE.PointLight(0xe0f2fe, 0.32, 7.5);
+                pt.position.set(pos[0], pos[1], pos[2]);
+                scene.add(pt);
+            });
+        }
+
+        function buildFloorAndMarkings() {
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(WIDTH, DEPTH),
+                new THREE.MeshStandardMaterial({ map: createConcreteTexture(), roughness: 0.72, metalness: 0.08 })
+            );
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            const lineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+            function addFloorTape(x, z, w, d) {
+                const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d), lineMat);
+                mesh.rotation.x = -Math.PI / 2;
+                mesh.position.set(x, 0.006, z);
+                scene.add(mesh);
+            }
+            addFloorTape(-1.35, -1.6, 0.12, 10.6);
+            addFloorTape(1.35, -1.6, 0.12, 10.6);
+            addFloorTape(-5.3, -1.6, 0.10, 10.6);
+            addFloorTape(-3.4, -1.6, 0.10, 10.6);
+            addFloorTape(-3.35, 3.65, 3.9, 0.12);
+            addFloorTape(-3.35, -6.85, 3.9, 0.12);
+            addFloorTape(3.4, -1.6, 0.10, 10.6);
+            addFloorTape(5.3, -1.6, 0.10, 10.6);
+            addFloorTape(3.35, 3.65, 3.9, 0.12);
+            addFloorTape(3.35, -6.85, 3.9, 0.12);
+        }
+
+        function buildWarehouseShell() {
+            shellGroup = new THREE.Group();
+            const blockMat = new THREE.MeshStandardMaterial({ map: createBlockWallTexture(), roughness: 0.85 });
+            const metalWallMat = new THREE.MeshStandardMaterial({ map: createCorrugatedMetalTexture(), roughness: 0.45, metalness: 0.55 });
+            const roofMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.6, side: THREE.DoubleSide });
+
+            const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.25, TOTAL_H, DEPTH), blockMat);
+            leftWall.position.set(-WIDTH / 2 - 0.125, TOTAL_H / 2, 0);
+            leftWall.receiveShadow = true;
+            shellGroup.add(leftWall);
+
+            for (let z = -6; z <= 6; z += 4) {
+                const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.35, TOTAL_H, 0.45), blockMat);
+                pilaster.position.set(-WIDTH / 2 + 0.05, TOTAL_H / 2, z);
+                shellGroup.add(pilaster);
+            }
+
+            const backWall = new THREE.Mesh(new THREE.BoxGeometry(WIDTH + 0.5, TOTAL_H, 0.25), blockMat);
+            backWall.position.set(0, TOTAL_H / 2, -DEPTH / 2 - 0.125);
+            backWall.receiveShadow = true;
+            shellGroup.add(backWall);
+
+            const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.2, TOTAL_H, DEPTH), metalWallMat);
+            rightWall.position.set(WIDTH / 2 + 0.1, TOTAL_H / 2, 0);
+            shellGroup.add(rightWall);
+
+            const roofGroup = new THREE.Group();
+            const halfSpan = WIDTH / 2 + 0.3;
+            const slopeAngle = 0.14;
+            const leftRoof = new THREE.Mesh(new THREE.BoxGeometry(halfSpan + 0.3, 0.15, DEPTH), roofMat);
+            leftRoof.position.set(-halfSpan / 2, TOTAL_H + 0.35, 0);
+            leftRoof.rotation.z = slopeAngle;
+            roofGroup.add(leftRoof);
+            const rightRoof = new THREE.Mesh(new THREE.BoxGeometry(halfSpan + 0.3, 0.15, DEPTH), roofMat);
+            rightRoof.position.set(halfSpan / 2, TOTAL_H + 0.35, 0);
+            rightRoof.rotation.z = -slopeAngle;
+            roofGroup.add(rightRoof);
+
+            const ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const fixtureMat = new THREE.MeshStandardMaterial({ color: 0x334155 });
+            [-2.2, 2.2].forEach(lx => {
+                for (let lz = -5; lz <= 4; lz += 3.2) {
+                    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, 1.3), ledMat);
+                    bar.position.set(lx, TOTAL_H - 0.1, lz);
+                    roofGroup.add(bar);
+                    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 1.34), fixtureMat);
+                    housing.position.set(lx, TOTAL_H - 0.06, lz);
+                    roofGroup.add(housing);
+                }
+            });
+
+            shellGroup.add(roofGroup);
+            scene.add(shellGroup);
+        }
+
+        function buildMezzanineStructure() {
+            const mezzGroup = new THREE.Group();
+            const blackSteelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.42, metalness: 0.75 });
+            const yellowSafetyMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35, metalness: 0.25 });
+            const deckFloorMat = new THREE.MeshStandardMaterial({ map: createDiamondPlateTexture(), roughness: 0.5, metalness: 0.65 });
+            const centerZ = (M_FRONT + M_BACK) / 2;
+
+            const colPositionsX = [-WIDTH / 2 + 0.22, WIDTH / 2 - 0.22];
+            const colPositionsZ = [M_FRONT - 0.2, 0.0, -3.3, M_BACK + 0.25];
+            colPositionsX.forEach(cx => {
+                colPositionsZ.forEach(cz => {
+                    const col = new THREE.Mesh(new THREE.BoxGeometry(0.24, MEZZ_H - 0.28, 0.24), yellowSafetyMat);
+                    col.position.set(cx, (MEZZ_H - 0.28) / 2, cz);
+                    col.castShadow = true; col.receiveShadow = true;
+                    mezzGroup.add(col);
+                    const basePlate = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.36), yellowSafetyMat);
+                    basePlate.position.set(cx, 0.02, cz);
+                    mezzGroup.add(basePlate);
+                });
+            });
+
+            const beamH = 0.30;
+            const frontBeamWeb = new THREE.Mesh(new THREE.BoxGeometry(WIDTH - 0.1, beamH, 0.04), blackSteelMat);
+            frontBeamWeb.position.set(0, MEZZ_H - beamH / 2, M_FRONT - 0.1);
+            frontBeamWeb.castShadow = true;
+            mezzGroup.add(frontBeamWeb);
+            const flangeTop = new THREE.Mesh(new THREE.BoxGeometry(WIDTH - 0.1, 0.03, 0.18), blackSteelMat);
+            flangeTop.position.set(0, MEZZ_H - 0.015, M_FRONT - 0.1);
+            mezzGroup.add(flangeTop);
+            const flangeBot = new THREE.Mesh(new THREE.BoxGeometry(WIDTH - 0.1, 0.03, 0.18), blackSteelMat);
+            flangeBot.position.set(0, MEZZ_H - beamH + 0.015, M_FRONT - 0.1);
+            mezzGroup.add(flangeBot);
+
+            colPositionsZ.forEach(cz => {
+                const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(WIDTH - 0.2, 0.26, 0.14), blackSteelMat);
+                crossBeam.position.set(0, MEZZ_H - 0.15, cz);
+                crossBeam.castShadow = true;
+                mezzGroup.add(crossBeam);
+            });
+            for (let lx = -4.5; lx <= 4.5; lx += 1.5) {
+                const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, M_DEPTH), blackSteelMat);
+                stringer.position.set(lx, MEZZ_H - 0.10, centerZ);
+                mezzGroup.add(stringer);
+            }
+
+            const deck = new THREE.Mesh(new THREE.BoxGeometry(WIDTH - 0.1, 0.06, M_DEPTH), deckFloorMat);
+            deck.position.set(0, MEZZ_H + 0.03, centerZ);
+            deck.receiveShadow = true; deck.castShadow = true;
+            mezzGroup.add(deck);
+
+            const ledTubeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            [-3.2, 0, 3.2].forEach(lx => {
+                for (let lz = M_FRONT - 1.2; lz >= M_BACK + 1.0; lz -= 2.4) {
+                    const tube = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.04, 1.2), ledTubeMat);
+                    tube.position.set(lx, MEZZ_H - 0.28, lz);
+                    mezzGroup.add(tube);
+                }
+            });
+
+            const railH = 1.10, stairGapWidth = 1.45;
+            const railWidth = WIDTH - stairGapWidth - 0.2;
+            const railStartX = -WIDTH / 2 + 0.15;
+            const railZ = M_FRONT - 0.08;
+            const topRail = new THREE.Mesh(new THREE.BoxGeometry(railWidth, 0.05, 0.05), yellowSafetyMat);
+            topRail.position.set(railStartX + railWidth / 2, MEZZ_H + railH, railZ);
+            topRail.castShadow = true;
+            mezzGroup.add(topRail);
+            const midRail = new THREE.Mesh(new THREE.BoxGeometry(railWidth, 0.04, 0.04), yellowSafetyMat);
+            midRail.position.set(railStartX + railWidth / 2, MEZZ_H + railH * 0.52, railZ);
+            mezzGroup.add(midRail);
+            const numPosts = 6;
+            for (let i = 0; i <= numPosts; i++) {
+                const px = railStartX + (railWidth / numPosts) * i;
+                const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, railH, 0.05), yellowSafetyMat);
+                post.position.set(px, MEZZ_H + railH / 2, railZ);
+                post.castShadow = true;
+                mezzGroup.add(post);
+            }
+
+            scene.add(mezzGroup);
+        }
+
+        function buildStaircase() {
+            const stairGroup = new THREE.Group();
+            const blackSteelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45, metalness: 0.75 });
+            const yellowSafetyMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35, metalness: 0.25 });
+
+            const stairX = WIDTH / 2 - 0.85, stairW = 1.25, run = 3.3, rise = MEZZ_H, steps = 13;
+            const stepRise = rise / steps, stepRun = run / steps;
+
+            for (let i = 0; i < steps; i++) {
+                const tread = new THREE.Mesh(new THREE.BoxGeometry(stairW, 0.04, stepRun + 0.03), blackSteelMat);
+                tread.position.set(stairX, (i + 1) * stepRise, M_FRONT + run - (i + 0.5) * stepRun);
+                tread.castShadow = true; tread.receiveShadow = true;
+                stairGroup.add(tread);
+            }
+
+            const hyp = Math.sqrt(run * run + rise * rise);
+            const angle = Math.atan2(rise, run);
+            [-stairW / 2 - 0.03, stairW / 2 + 0.03].forEach(offsetX => {
+                const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, hyp + 0.2), blackSteelMat);
+                stringer.position.set(stairX + offsetX, rise / 2 - 0.05, M_FRONT + run / 2);
+                stringer.rotation.x = angle;
+                stringer.castShadow = true;
+                stairGroup.add(stringer);
+
+                const handRail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, hyp + 0.2), yellowSafetyMat);
+                handRail.position.set(stairX + offsetX, rise / 2 + 0.95, M_FRONT + run / 2);
+                handRail.rotation.x = angle;
+                stairGroup.add(handRail);
+
+                const midHandRail = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, hyp + 0.2), yellowSafetyMat);
+                midHandRail.position.set(stairX + offsetX, rise / 2 + 0.48, M_FRONT + run / 2);
+                midHandRail.rotation.x = angle;
+                stairGroup.add(midHandRail);
+
+                [0.05, 0.5, 0.95].forEach(t => {
+                    const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.0, 0.05), yellowSafetyMat);
+                    post.position.set(stairX + offsetX, rise * t + 0.45, M_FRONT + run * (1 - t));
+                    stairGroup.add(post);
+                });
+            });
+
+            scene.add(stairGroup);
+        }
+
+                const easeInOut = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        const easeOutBack = t => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+        const lerp = (a, b, t) => a + (b - a) * t;
+
+        const queue = [];
+        let current = null, currentStart = 0;
+        function addTask(duration, onFrame, onStart, onEnd) { queue.push({ duration, onFrame, onStart, onEnd }); }
+
+        function runQueue(dt) {
+            animTime += dt;
+            if (!current) {
+                if (queue.length === 0) { refillQueue(); }
+                current = queue.shift();
+                if (!current) return;
+                currentStart = animTime;
+                if (current.onStart) current.onStart();
+            }
+            const p = Math.min(1, (animTime - currentStart) / current.duration);
+            current.onFrame(p);
+            if (p >= 1) {
+                if (current.onEnd) current.onEnd();
+                current = null;
+            }
+        }
+
+        function setStatus(text) {
+            const el = document.getElementById('anim-status');
+            if (el) el.textContent = text;
+        }
+
+        const woodMatA = new THREE.MeshStandardMaterial({ color: 0xb48454, roughness: 0.85 });
+        const cardMatA = new THREE.MeshStandardMaterial({ color: 0xa17249, roughness: 0.8 });
+        const cardMatB = new THREE.MeshStandardMaterial({ color: 0x8c5e38, roughness: 0.82 });
+        const bagMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.05 });
+        const shelfBoxColors = [0xd97706, 0x2563eb, 0xdc2626, 0xf8fafc, 0x059669, 0xca8a04, 0x94a3b8];
+
+        function makePalletBase() {
+            const g = new THREE.Group();
+            const base = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 1.05), woodMatA);
+            base.position.y = 0.07; base.castShadow = true; base.receiveShadow = true;
+            g.add(base);
+            return g;
+        }
+
+        function makeLayer(type, layerIndex) {
+            const g = new THREE.Group();
+            if (type === 'white_bags') {
+                for (let bx = -0.28; bx <= 0.28; bx += 0.56) {
+                    for (let bz = -0.25; bz <= 0.25; bz += 0.50) {
+                        const bag = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.32, 0.46), bagMat);
+                        bag.position.set(bx, 0, bz);
+                        bag.castShadow = true; bag.receiveShadow = true;
+                        g.add(bag);
+                    }
+                }
+            } else {
+                const m = layerIndex % 2 === 0 ? cardMatA : cardMatB;
+                const box = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.36, 0.98), m);
+                box.castShadow = true; box.receiveShadow = true;
+                g.add(box);
+            }
+            return g;
+        }
+
+        function buildJack() {
+            const jackGroup = new THREE.Group();
+            const blueMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.4 });
+            const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+            [-0.22, 0.22].forEach(fx => {
+                const fork = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 1.15), blueMat);
+                fork.position.set(fx, 0.07, 0); fork.castShadow = true;
+                jackGroup.add(fork);
+            });
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.32, 0.28), blueMat);
+            body.position.set(0, 0.22, -0.55); body.castShadow = true;
+            jackGroup.add(body);
+            const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.95), darkMat);
+            handle.position.set(0, 0.72, -0.62); handle.rotation.x = -0.15;
+            jackGroup.add(handle);
+            const grip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.06), blueMat);
+            grip.position.set(0, 1.18, -0.69);
+            jackGroup.add(grip);
+            return jackGroup;
+        }
+
+        const bays = [];
+        [2.6, 1.2, -0.2, -1.6, -3.0, -4.4].forEach((z, idx) => {
+            bays.push({ x: -4.35, z, type: idx < 3 ? 'white_bags' : 'cardboard', taken: false });
+            bays.push({ x: -2.35, z, type: idx === 0 ? 'cardboard' : (idx < 3 ? 'white_bags' : 'cardboard'), taken: false });
+            bays.push({ x: 2.35, z, type: 'cardboard', taken: false });
+            bays.push({ x: 4.35, z, type: 'cardboard', taken: false });
+        });
+
+        const shelfSlots = [];
+        function addShelfSlots(rx, rz, lengthZ, height, depthX) {
+            const levels = 5;
+            for (let l = 0; l < levels - 1; l++) {
+                const sy = MEZZ_H + 0.06 + 0.15 + l * ((height - 0.25) / (levels - 1)) + 0.015;
+                let curZ = rz - lengthZ / 2 + 0.18;
+                while (curZ < rz + lengthZ / 2 - 0.18) {
+                    const bw = 0.26 + Math.random() * 0.22;
+                    const bh = 0.22 + Math.random() * 0.12;
+                    shelfSlots.push({ x: rx, y: sy + bh / 2, z: curZ, w: depthX * 0.82, h: bh, d: bw, taken: false });
+                    curZ += bw + 0.06;
+                }
+            }
+        }
+
+        function buildShelvingFrames() {
+            const metalMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.6 });
+            const shelfMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6 });
+            const defs = [
+                { x: -WIDTH / 2 + 0.55, z: -2.0, len: 8.6, h: 2.15, dx: 0.75 },
+                { x: 1.45, z: -2.2, len: 8.2, h: 2.15, dx: 0.80 },
+                { x: WIDTH / 2 - 0.55, z: -2.2, len: 8.2, h: 2.15, dx: 0.75 }
+            ];
+            defs.forEach(d => {
+                const g = new THREE.Group();
+                g.position.set(d.x, MEZZ_H + 0.06, d.z);
+                const nb = Math.max(1, Math.round(d.len / 1.4)), bl = d.len / nb;
+                for (let i = 0; i <= nb; i++) {
+                    const pz = -d.len / 2 + i * bl;
+                    [-d.dx / 2, d.dx / 2].forEach(px => {
+                        const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, d.h, 0.05), metalMat);
+                        post.position.set(px, d.h / 2, pz); post.castShadow = true;
+                        g.add(post);
+                    });
+                }
+                for (let l = 0; l < 5; l++) {
+                    const sy = 0.15 + l * ((d.h - 0.25) / 4);
+                    const shelf = new THREE.Mesh(new THREE.BoxGeometry(d.dx, 0.03, d.len), shelfMat);
+                    shelf.position.set(0, sy, 0); shelf.receiveShadow = true;
+                    g.add(shelf);
+                }
+                scene.add(g);
+                addShelfSlots(d.x, d.z, d.len, d.h, d.dx);
+            });
+        }
+
+        function buildAnimatedFlow() {
+            buildShelvingFrames();
+            jackRef = buildJack();
+            jackRef.position.set(0, 0, 8.5);
+            scene.add(jackRef);
+            refillQueue();
+        }
+
+        let cycleCount = 0;
+        const placedGroups = [];
+        const placedBoxes = [];
+
+        function refillQueue() {
+            const freeBays = bays.filter(b => !b.taken);
+            if (freeBays.length === 0) { scheduleClearGround(); return; }
+            if (shelfSlots.filter(s => !s.taken).length < 4) { scheduleClearShelves(); }
+            schedulePalletDelivery(freeBays[Math.floor(Math.random() * freeBays.length)]);
+            const lot = Math.min(3, shelfSlots.filter(s => !s.taken).length);
+            for (let i = 0; i < lot; i++) scheduleShelfBox();
+            cycleCount++;
+        }
+
+        function schedulePalletDelivery(bay) {
+            bay.taken = true;
+            const pallet = makePalletBase();
+            const layersCount = bay.type === 'white_bags' ? 4 : 3 + Math.floor(Math.random() * 2);
+            const layers = [];
+            for (let i = 0; i < layersCount; i++) {
+                const L = makeLayer(bay.type, i);
+                L.visible = false;
+                pallet.add(L);
+                layers.push(L);
+            }
+            const layerY = i => bay.type === 'white_bags' ? 0.30 + i * 0.32 : 0.32 + i * 0.36;
+            const carrier = new THREE.Group();
+            carrier.add(pallet);
+            scene.add(carrier);
+            carrier.position.set(0, 0, 8.8);
+            carrier.visible = false;
+
+            addTask(2.6, p => {
+                const e = easeInOut(p);
+                carrier.visible = true;
+                carrier.position.set(0, 0, lerp(8.8, 1.8, e));
+                carrier.rotation.y = Math.PI;
+                jackRef.position.set(0, 0, carrier.position.z);
+                jackRef.rotation.y = Math.PI;
+            }, () => setStatus('Entrada: transpaleteira trazendo palete'));
+
+            addTask(1.6, p => {
+                const e = easeInOut(p);
+                carrier.position.x = lerp(0, bay.x, e);
+                carrier.position.z = lerp(1.8, bay.z + 1.7, e);
+                carrier.rotation.y = lerp(Math.PI, bay.x < 0 ? Math.PI * 1.5 : Math.PI * 0.5, e);
+                jackRef.position.set(carrier.position.x, 0, carrier.position.z);
+                jackRef.rotation.y = carrier.rotation.y;
+            }, () => setStatus('Posicionando na baia'));
+
+            addTask(1.2, p => {
+                const e = easeInOut(p);
+                carrier.position.z = lerp(bay.z + 1.7, bay.z, e);
+                jackRef.position.set(carrier.position.x, 0, carrier.position.z);
+            });
+
+            for (let i = 0; i < layersCount; i++) {
+                addTask(0.9, p => {
+                    const L = layers[i];
+                    L.visible = true;
+                    const fall = 1 - easeOutBack(Math.min(1, p));
+                    L.position.set(0, layerY(i) + 2.4 * Math.max(0, fall), 0);
+                    const sc = 0.92 + 0.08 * Math.min(1, p * 1.4);
+                    L.scale.set(sc, sc, sc);
+                }, () => setStatus('Encaixando camada ' + (i + 1) + ' de ' + layersCount),
+                   () => { layers[i].scale.set(1, 1, 1); layers[i].position.y = layerY(i); });
+            }
+
+            addTask(1.6, p => {
+                const e = easeInOut(p);
+                jackRef.position.x = lerp(bay.x, 0, e);
+                jackRef.position.z = lerp(bay.z, 8.8, e * e);
+            }, null, () => {
+                placedGroups.push({ node: carrier, bay });
+                carrier.position.set(bay.x, 0, bay.z);
+                carrier.rotation.y = 0;
+                jackRef.position.set(0, 0, 8.5);
+                jackRef.rotation.y = 0;
+                setStatus('Palete posicionado');
+            });
+        }
+
+        function scheduleShelfBox() {
+            const freeSlots = shelfSlots.filter(s => !s.taken);
+            if (freeSlots.length === 0) return;
+            const slot = freeSlots[Math.floor(Math.random() * freeSlots.length)];
+            slot.taken = true;
+            const color = shelfBoxColors[Math.floor(Math.random() * shelfBoxColors.length)];
+            const box = new THREE.Mesh(
+                new THREE.BoxGeometry(slot.w, slot.h, slot.d),
+                new THREE.MeshStandardMaterial({ color, roughness: 0.7 })
+            );
+            box.castShadow = true;
+            box.visible = false;
+            scene.add(box);
+            placedBoxes.push({ node: box, slot });
+
+            const stairX = WIDTH / 2 - 0.85;
+            const start = new THREE.Vector3(stairX, 0.4, M_FRONT + 3.6);
+            const topStair = new THREE.Vector3(stairX, MEZZ_H + 0.5, M_FRONT + 0.2);
+            const deckPt = new THREE.Vector3(stairX, MEZZ_H + 0.5, M_FRONT - 1.0);
+            const above = new THREE.Vector3(slot.x, slot.y + 0.9, slot.z);
+            const final = new THREE.Vector3(slot.x, slot.y, slot.z);
+
+            addTask(1.8, p => {
+                box.visible = true;
+                box.position.lerpVectors(start, topStair, easeInOut(p));
+                box.rotation.y = lerp(0, Math.PI * 0.5, p);
+            }, () => setStatus('Caixa subindo a escada'));
+
+            addTask(1.2, p => { box.position.lerpVectors(topStair, deckPt, easeInOut(p)); });
+
+            addTask(1.6, p => {
+                const e = easeInOut(p);
+                box.position.lerpVectors(deckPt, above, e);
+                box.position.y += Math.sin(e * Math.PI) * 0.35;
+                box.rotation.y = lerp(Math.PI * 0.5, 0, e);
+            }, () => setStatus('Levando a caixa ate a prateleira'));
+
+            addTask(0.7, p => {
+                const e = easeOutBack(Math.min(1, p));
+                box.position.lerpVectors(above, final, Math.min(1, e));
+            }, () => setStatus('Encaixando na prateleira'),
+               () => { box.position.copy(final); });
+        }
+
+        function scheduleClearGround() {
+            addTask(1.6, p => {
+                placedGroups.forEach(g => { const s = Math.max(0.001, 1 - easeInOut(p)); g.node.scale.set(s, s, s); });
+            }, () => setStatus('Esvaziando terreo para novo ciclo'), () => {
+                placedGroups.splice(0).forEach(g => { scene.remove(g.node); g.bay.taken = false; });
+            });
+        }
+
+        function scheduleClearShelves() {
+            addTask(1.6, p => {
+                placedBoxes.forEach(b => { const s = Math.max(0.001, 1 - easeInOut(p)); b.node.scale.set(s, s, s); });
+            }, () => setStatus('Esvaziando prateleiras para novo ciclo'), () => {
+                placedBoxes.splice(0).forEach(b => { scene.remove(b.node); b.slot.taken = false; });
+            });
+        }
+
+        function buildDimensions() {
+            dimensionsGroup = new THREE.Group();
+            const dimMat = new THREE.LineBasicMaterial({ color: 0xfacc15 });
+            function addDimLine(p1, p2, labelText, offsetLabel = [0, 0.35, 0]) {
+                const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...p1), new THREE.Vector3(...p2)]);
+                dimensionsGroup.add(new THREE.Line(geo, dimMat));
+                const sprite = createTextLabel(labelText);
+                sprite.position.set((p1[0] + p2[0]) / 2 + offsetLabel[0], (p1[1] + p2[1]) / 2 + offsetLabel[1], (p1[2] + p2[2]) / 2 + offsetLabel[2]);
+                dimensionsGroup.add(sprite);
+            }
+            addDimLine([-WIDTH / 2, 0.05, 4.3], [WIDTH / 2, 0.05, 4.3], '12.00 m', [0, 0.35, 0]);
+            addDimLine([-WIDTH / 2 + 0.5, 0, M_FRONT + 0.2], [-WIDTH / 2 + 0.5, MEZZ_H, M_FRONT + 0.2], '3.00 m', [0.95, 0, 0]);
+            addDimLine([-WIDTH / 2 + 0.5, MEZZ_H, M_FRONT + 0.2], [-WIDTH / 2 + 0.5, TOTAL_H - 0.2, M_FRONT + 0.2], '3.20 m', [0.95, 0, 0]);
+            addDimLine([-WIDTH / 2 + 0.8, MEZZ_H + 0.15, M_FRONT], [-WIDTH / 2 + 0.8, MEZZ_H + 0.15, M_BACK], '10.20 m', [0.9, 0.4, 0]);
+            scene.add(dimensionsGroup);
+        }
+
+        function toggleRoof() {
+            roofHidden = !roofHidden;
+            shellGroup.visible = !roofHidden;
+            const btn = document.getElementById('toggle-roof');
+            const label = document.getElementById('roof-label');
+            if (roofHidden) { btn.classList.add('btn-active'); label.textContent = 'Mostrar Teto/Paredes'; }
+            else { btn.classList.remove('btn-active'); label.textContent = 'Ocultar Teto/Paredes'; }
+        }
+
+        function toggleDimensions() {
+            dimsVisible = !dimsVisible;
+            dimensionsGroup.visible = dimsVisible;
+            document.getElementById('toggle-dims').classList.toggle('btn-active', dimsVisible);
+        }
+
+        function toggleAnimation() {
+            animPaused = !animPaused;
+            const btn = document.getElementById('toggle-anim');
+            const label = document.getElementById('anim-label');
+            if (animPaused) {
+                btn.classList.remove('btn-active');
+                label.textContent = '▶ Retomar animação';
+                setStatus('⏸ Animação pausada');
+            } else {
+                btn.classList.add('btn-active');
+                label.textContent = '⏸ Pausar animação';
+                setStatus('▶ Operação automática em andamento');
+            }
+        }
+
+        function setCameraView(preset, btnElement) {
+            document.querySelectorAll('.cam-btn').forEach(b => { b.classList.remove('btn-active'); b.classList.add('text-slate-200'); });
+            if (btnElement) { btnElement.classList.add('btn-active'); btnElement.classList.remove('text-slate-200'); }
+            targetCamPos = new THREE.Vector3();
+            targetLookAt = new THREE.Vector3();
+            switch (preset) {
+                case 'overview':
+                    targetCamPos.set(0, 2.35, 8.8); targetLookAt.set(0, 2.2, -1.5);
+                    if (roofHidden) toggleRoof();
+                    break;
+                case 'top':
+                    if (!roofHidden) toggleRoof();
+                    targetCamPos.set(0, 17.5, 4.5); targetLookAt.set(0, 1.5, -1.2);
+                    break;
+                case 'under':
+                    targetCamPos.set(0, 1.55, 5.2); targetLookAt.set(0, 1.65, -3.5);
+                    break;
+                case 'upper':
+                    targetCamPos.set(-1.8, 4.65, 2.6); targetLookAt.set(0.4, 4.1, -3.5);
+                    break;
+                case 'stairs':
+                    if (!roofHidden) toggleRoof();
+                    targetCamPos.set(11.5, 5.8, 7.5); targetLookAt.set(1.5, 2.2, 0.5);
+                    break;
+            }
+            isTransitioning = true;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(0.05, animClock.getDelta());
+
+            if (!animPaused) runQueue(dt);
+
+            if (isTransitioning && targetCamPos && targetLookAt) {
+                camera.position.lerp(targetCamPos, 0.08);
+                controls.target.lerp(targetLookAt, 0.08);
+                if (camera.position.distanceTo(targetCamPos) < 0.05 && controls.target.distanceTo(targetLookAt) < 0.05) {
+                    isTransitioning = false;
+                }
+            }
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        // ===== TURBO: velocidade ajustavel e varias caixas ao mesmo tempo =====
+        let speedMul = 2;
+
+        const _runQueueOriginal = runQueue;
+        runQueue = function (dt) { _runQueueOriginal(dt * speedMul); };
+
+        refillQueue = function () {
+            const freeBays = bays.filter(b => !b.taken);
+            if (freeBays.length < 2) { scheduleClearGround(); return; }
+            if (shelfSlots.filter(s => !s.taken).length < 10) { scheduleClearShelves(); }
+            for (let i = 0; i < 2; i++) {
+                const fb = bays.filter(b => !b.taken);
+                if (fb.length) schedulePalletDelivery(fb[Math.floor(Math.random() * fb.length)]);
+            }
+            const lot = Math.min(8, shelfSlots.filter(s => !s.taken).length);
+            for (let i = 0; i < lot; i++) scheduleShelfBox();
+            cycleCount++;
+        };
+
+        (function createSpeedBar() {
+            const bar = document.createElement('div');
+            bar.className = 'fixed top-28 right-4 z-10 glass-panel rounded-xl p-2 flex items-center gap-1.5';
+            bar.innerHTML = '<span class="text-xs text-slate-300 px-1">Velocidade</span>';
+            [0.5, 1, 2, 3, 5].forEach(v => {
+                const b = document.createElement('button');
+                b.textContent = v + 'x';
+                b.className = 'speed-btn rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700/70 transition-all';
+                if (v === speedMul) b.classList.add('btn-active');
+                b.onclick = () => {
+                    speedMul = v;
+                    document.querySelectorAll('.speed-btn').forEach(x => { x.classList.remove('btn-active'); x.classList.add('text-slate-200'); });
+                    b.classList.add('btn-active'); b.classList.remove('text-slate-200');
+                };
+                bar.appendChild(b);
+            });
+            document.body.appendChild(bar);
+        })();
